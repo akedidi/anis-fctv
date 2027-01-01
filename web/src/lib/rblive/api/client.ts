@@ -219,26 +219,38 @@ export class ApiClient {
     withOriginal?: boolean;
   }): Promise<{ stream: StreamItem; sessionToken: string }> {
     await this.bootstrap();
-    const digit = input.digit ?? this.digit;
-    if (digit == null) throw new Error("site digit not set");
-    const url = new URL(`${this.baseUrl()}${PATH.streamDetail}`);
-    url.searchParams.set("streamId", input.streamId);
-    url.searchParams.set("matchId", input.matchId);
-    url.searchParams.set("sportType", String(input.sportType));
-    url.searchParams.set("siteType", String(input.siteType));
-    url.searchParams.set("digit", digit);
-    url.searchParams.set("withOriginal", input.withOriginal === false ? "false" : "true");
-    if (input.continent) url.searchParams.set("continent", input.continent);
-    if (input.country) url.searchParams.set("country", input.country);
-    const response = await fetch(url, { headers: headers(this.req()) });
-    const buffer = Buffer.from(await response.arrayBuffer());
+    const digit = input.digit ?? this.digit ?? "";
+    const language = 0;
+    await this.loadSignatures(input.matchId, input.sportType);
+    const signParams: RequestParams = {
+      matchId: input.matchId,
+      sportType: input.sportType,
+      language,
+      stream: true,
+    };
+    const streamQuery: Record<string, string> = {
+      matchId: input.matchId,
+      sportType: String(input.sportType),
+      streamId: input.streamId,
+      siteType: String(input.siteType),
+      continent: input.continent ?? "",
+      country: input.country ?? "",
+      digit,
+      withOriginal: input.withOriginal === false ? "false" : "true",
+    };
+    const { buffer, sessionToken } = await this.signedFetch(
+      PATH.streamDetail,
+      signParams,
+      SIGNATURE.detail,
+      streamQuery,
+      false,
+    );
     const text = buffer.toString("utf8");
     if (text.includes("Stream Not Found")) {
       throw new Error("stream detail failed: Stream Not Found");
     }
     const envelope = parseApiEnvelope(buffer);
     if (envelope.message !== "Success") throw new Error(`stream detail failed: ${envelope.message}`);
-    const sessionToken = response.headers.get("rb-session");
     if (!sessionToken) throw new Error("stream detail missing session token");
     const stream = parseStreamDetail(buffer);
     if (!stream.url) throw new Error("stream detail missing url");
@@ -289,13 +301,34 @@ export class ApiClient {
   }
 
   private async signedGet(path: string, params: RequestParams, code: number): Promise<ArrayBuffer> {
+    const { buffer } = await this.signedFetch(path, params, code);
+    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+  }
+
+  private async signedFetch(
+    path: string,
+    params: RequestParams,
+    code: number,
+    extraQuery: Record<string, string> = {},
+    mergeSignParamsIntoQuery = true,
+  ): Promise<{ buffer: Buffer; sessionToken: string | null }> {
     const suffix = this.signatureKeys.get(code);
     if (!suffix) throw new Error(`missing body signature for ${path}`);
     const query = new URLSearchParams();
-    for (const [key, value] of Object.entries(sortRequestParams(params))) {
-      query.set(key, String(value));
+    if (mergeSignParamsIntoQuery) {
+      for (const [key, value] of Object.entries(sortRequestParams(params))) {
+        query.set(key, String(value));
+      }
+    }
+    for (const [key, value] of Object.entries(extraQuery)) {
+      query.set(key, value);
     }
     const url = `${this.baseUrl()}/sfver${requestHashPrefix(params)}${suffix}${path}?${query}`;
-    return (await fetch(url, { headers: headers(this.req()) })).arrayBuffer();
+    const response = await fetch(url, { headers: headers(this.req()) });
+    const buffer = Buffer.from(await response.arrayBuffer());
+    return {
+      buffer,
+      sessionToken: response.headers.get("rb-session") ?? response.headers.get("Rb-Session"),
+    };
   }
 }

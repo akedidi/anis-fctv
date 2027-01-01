@@ -377,41 +377,44 @@ export class ApiClient {
     withOriginal?: boolean;
   }): Promise<{ stream: StreamItem; sessionToken: string }> {
     await this.bootstrap();
-    const digit = input.digit ?? this.digit;
-    if (digit == null) throw new Error("site digit not set");
-    const url = new URL(`${this.baseUrl()}${PATH.streamDetail}`);
-    url.searchParams.set("streamId", input.streamId);
-    url.searchParams.set("matchId", input.matchId);
-    url.searchParams.set("sportType", String(input.sportType));
-    url.searchParams.set("siteType", String(input.siteType));
-    url.searchParams.set("digit", digit);
-    url.searchParams.set("withOriginal", input.withOriginal === false ? "false" : "true");
-    if (input.continent) url.searchParams.set("continent", input.continent);
-    if (input.country) url.searchParams.set("country", input.country);
+    const digit = input.digit ?? this.digit ?? "";
+    const language = 0;
+    await this.loadSignatures(input.matchId, input.sportType);
+    const signParams: RequestParams = {
+      matchId: input.matchId,
+      sportType: input.sportType,
+      language,
+      stream: true,
+    };
+    const streamQuery: Record<string, string> = {
+      matchId: input.matchId,
+      sportType: String(input.sportType),
+      streamId: input.streamId,
+      siteType: String(input.siteType),
+      continent: input.continent ?? "",
+      country: input.country ?? "",
+      digit,
+      withOriginal: input.withOriginal === false ? "false" : "true",
+    };
 
     const attempt = async (attachSession: boolean) => {
-      const response = await fetch(url, { headers: this.buildHeaders(attachSession) });
-      if (ApiClient.isAuthFailure(response.status)) {
-        throw new Error(`auth failed: ${response.status}`);
-      }
-      if (response.status === 429 || response.status === 503) {
-        throw new Error(`stream detail failed: rate limited (${response.status})`);
-      }
-      if (!response.ok) {
-        throw new Error(`stream detail failed: http ${response.status}`);
-      }
-      this.captureSession(response);
-      const buffer = Buffer.from(await response.arrayBuffer());
+      const buffer = Buffer.from(
+        await this.performSignedGet(
+          PATH.streamDetail,
+          signParams,
+          SIGNATURE.detail,
+          attachSession,
+          streamQuery,
+          false,
+        ),
+      );
       const text = buffer.toString("utf8");
       if (text.includes("Stream Not Found")) {
         throw new Error("stream detail failed: Stream Not Found");
       }
       const envelope = parseApiEnvelope(buffer);
       if (envelope.message !== "Success") throw new Error(`stream detail failed: ${envelope.message}`);
-      const sessionToken =
-        response.headers.get("rb-session") ??
-        response.headers.get("Rb-Session") ??
-        this.rbSession;
+      const sessionToken = this.rbSession;
       if (!sessionToken) throw new Error("stream detail missing session token");
       this.rbSession = sessionToken;
       const stream = parseStreamDetail(buffer);
@@ -528,12 +531,20 @@ export class ApiClient {
     params: RequestParams,
     code: number,
     attachSession: boolean,
+    extraQuery: Record<string, string> = {},
+    /** When false, only `extraQuery` is sent (iOS `/api/stream/detail`). */
+    mergeSignParamsIntoQuery = true,
   ): Promise<ArrayBuffer> {
     const suffix = this.signatureKeys.get(code);
     if (!suffix) throw new Error(`missing body signature for ${path}`);
     const query = new URLSearchParams();
-    for (const [key, value] of Object.entries(sortRequestParams(params))) {
-      query.set(key, String(value));
+    if (mergeSignParamsIntoQuery) {
+      for (const [key, value] of Object.entries(sortRequestParams(params))) {
+        query.set(key, String(value));
+      }
+    }
+    for (const [key, value] of Object.entries(extraQuery)) {
+      query.set(key, value);
     }
     const url = `${this.baseUrl()}/sfver${requestHashPrefix(params)}${suffix}${path}?${query}`;
     const response = await fetch(url, { headers: this.buildHeaders(attachSession) });
