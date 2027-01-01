@@ -26,3 +26,12 @@ export function requestHashPrefix(params: RequestParams): string {
     .digest("hex")
     .slice(0, 6);
 }
+
+/** iOS `RbliveDigest.pathPrefix6(fromSignedQuery:)` — used on `/api/stream/detail`. */
+export function pathPrefixFromSignedQuery(signedQuery: string): string {
+  return createHash("md5").update(signedQuery, "utf8").digest("hex").slice(0, 6);
+}
+
+export function matchStreamSignedQuery(matchId: string, sportType: number, language: number): string {
+  return `matchId=${matchId}&language=${language}&sportType=${sportType}&stream=true`;
+}

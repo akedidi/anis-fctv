@@ -1,6 +1,20 @@
 import { rot47 } from "../crypto/rot47.js";
-import { requestHashPrefix, sortRequestParams, type RequestParams } from "../crypto/request-hash.js";
-import { PATH, SIGNATURE, SIGNATURE_CODES, USER_AGENT } from "../config/site.js";
+import {
+  matchStreamSignedQuery,
+  pathPrefixFromSignedQuery,
+  requestHashPrefix,
+  sortRequestParams,
+  type RequestParams,
+} from "../crypto/request-hash.js";
+import {
+  PATH,
+  RBLIVE_APP_USER_AGENT,
+  RBLIVE_HTTP_ORIGIN,
+  RBLIVE_HTTP_REFERER,
+  SIGNATURE,
+  SIGNATURE_CODES,
+  USER_AGENT,
+} from "../config/site.js";
 import { loadSiteBootstrap, clearSiteBootstrap } from "./bootstrap.js";
 import { enrichStreamCountry } from "./country.js";
 import {
@@ -80,8 +94,16 @@ export class ApiClient {
     this.signatureCacheKey = "";
   }
 
-  private buildHeaders(attachSession = true): Record<string, string> {
-    const h = headers(this.req());
+  private buildHeaders(attachSession = true, mode: "web" | "rblive" = "web"): Record<string, string> {
+    const h =
+      mode === "rblive"
+        ? {
+            Referer: RBLIVE_HTTP_REFERER,
+            Origin: RBLIVE_HTTP_ORIGIN,
+            Accept: "application/json, text/plain, */*",
+            "User-Agent": RBLIVE_APP_USER_AGENT,
+          }
+        : headers(this.req());
     if (attachSession && this.rbSession) h["rb-session"] = this.rbSession;
     return h;
   }
@@ -397,6 +419,10 @@ export class ApiClient {
       withOriginal: input.withOriginal === false ? "false" : "true",
     };
 
+    const streamPathPrefix = pathPrefixFromSignedQuery(
+      matchStreamSignedQuery(input.matchId, input.sportType, language),
+    );
+
     const attempt = async (attachSession: boolean) => {
       const buffer = Buffer.from(
         await this.performSignedGet(
@@ -406,6 +432,8 @@ export class ApiClient {
           attachSession,
           streamQuery,
           false,
+          streamPathPrefix,
+          "rblive",
         ),
       );
       const text = buffer.toString("utf8");
@@ -534,6 +562,8 @@ export class ApiClient {
     extraQuery: Record<string, string> = {},
     /** When false, only `extraQuery` is sent (iOS `/api/stream/detail`). */
     mergeSignParamsIntoQuery = true,
+    pathPrefixOverride?: string,
+    headerMode: "web" | "rblive" = "web",
   ): Promise<ArrayBuffer> {
     const suffix = this.signatureKeys.get(code);
     if (!suffix) throw new Error(`missing body signature for ${path}`);
@@ -546,10 +576,15 @@ export class ApiClient {
     for (const [key, value] of Object.entries(extraQuery)) {
       query.set(key, value);
     }
-    const url = `${this.baseUrl()}/sfver${requestHashPrefix(params)}${suffix}${path}?${query}`;
-    const response = await fetch(url, { headers: this.buildHeaders(attachSession) });
+    const prefix = pathPrefixOverride ?? requestHashPrefix(params);
+    const url = `${this.baseUrl()}/sfver${prefix}${suffix}${path}?${query}`;
+    const response = await fetch(url, { headers: this.buildHeaders(attachSession, headerMode) });
     if (ApiClient.isAuthFailure(response.status)) {
-      throw new Error(`auth failed: ${response.status}`);
+      const snippet = Buffer.from(await response.clone().arrayBuffer())
+        .subarray(0, 80)
+        .toString("utf8");
+      const via = snippet.includes("cloudflare") || snippet.includes("<!DOCTYPE") ? " (cloudflare)" : "";
+      throw new Error(`auth failed: ${response.status}${via}`);
     }
     if (response.status === 429 || response.status === 503) {
       throw new Error(`signature bootstrap failed: rate limited (${response.status})`);

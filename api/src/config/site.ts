@@ -35,3 +35,12 @@ export const REQUEST_PARAM_ORDER = [
 
 export const USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+/** iOS / Android `RbliveHTTPClient` defaults for `/api/stream/detail`. */
+export const RBLIVE_HTTP_ORIGIN =
+  process.env.FCTV_HTTP_ORIGIN?.replace(/\/$/, "") || "https://www.rbtv77.com";
+export const RBLIVE_HTTP_REFERER =
+  process.env.FCTV_HTTP_REFERER || "https://teagan01bp.mvksstick9uq6cprotection.cfd/";
+export const RBLIVE_APP_USER_AGENT =
+  process.env.FCTV_RB_USER_AGENT ||
+  "rbapp/--dg-77-android-319/3.0.319/Android_14/generic/UTC/en";
